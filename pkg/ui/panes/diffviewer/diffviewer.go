@@ -378,6 +378,11 @@ func (m *Model) setLines(lines []diffLine) {
 	if !ok {
 		return
 	}
+	m.showRow(row)
+}
+
+// showRow selects row in selection mode, or scrolls it to the top.
+func (m *Model) showRow(row int) {
 	if m.SelectionEnabled() {
 		m.fvp.SetSelectedItemIdx(row)
 		return
