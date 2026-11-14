@@ -120,6 +120,15 @@ func firstOSCRecord(lines []diffLine, row int) (oscRecord, bool) {
 	return oscRecord{}, false
 }
 
+// editorLine is the new-file line to open the editor at: the line itself for c/a,
+// the new-file position for d, the hunk start for h, and 0 (none) for f.
+func editorLine(r oscRecord) int {
+	if r.Kind == 'f' {
+		return 0
+	}
+	return r.NewLine
+}
+
 // findOSCRecord returns the first row showing the same diff line as want, or -1.
 func findOSCRecord(lines []diffLine, want oscRecord) int {
 	return slices.IndexFunc(lines, func(l diffLine) bool { return l.showsOSCRecord(want) })
