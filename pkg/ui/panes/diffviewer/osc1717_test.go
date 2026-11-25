@@ -416,6 +416,18 @@ func TestGoToHunk(t *testing.T) {
 	}
 }
 
+func TestGoToHunk_IgnoredWhileFiltering(t *testing.T) {
+	h := oscRecord{Kind: 'h', NewLine: 1, File: "a.go"}
+	lines := []diffLine{row(), row(h), row(h)}
+	m := showing(t, 8, lines)
+	m.SetSelectionEnabled(true)
+	m.fvp.SetMatchingItemsOnly(true)
+	m.GoToHunk(1)
+	if got := m.fvp.GetSelectedItemIdx(); got != 0 {
+		t.Fatalf("expected no jump while showing matching lines only, got row %d", got)
+	}
+}
+
 func TestGoToHunk_NearTheEnd(t *testing.T) {
 	h := func(n int) oscRecord { return oscRecord{Kind: 'h', NewLine: n, File: "a.go"} }
 	var lines []diffLine
