@@ -384,7 +384,7 @@ func (m *Model) GoToHunk(dir int) {
 		if !ok {
 			rec = m.shown[row].records[0]
 		}
-		m.anchor = &scrollAnchor{oscRec: rec, offset: row - findOSCRecord(m.shown, rec)}
+		m.anchor = &scrollAnchor{oscRec: rec} // a hunk start is the first row of its record
 	}
 }
 
