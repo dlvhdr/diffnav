@@ -565,7 +565,7 @@ func TestGoToHunk_DuringRender(t *testing.T) {
 
 	m.SetSideBySide(true) // renders async: the anchor is pending
 	m.GoToHunk(1)
-	m, _ = m.Update(diffContentMsg{cacheKey: cacheKey("a.go", true), node: m.file, lines: sbs})
+	m = rendered(m, sbs)
 	if got := m.fvp.GetItemMetrics().FirstVisibleItemIdx; got != 23 {
 		t.Fatalf("expected the second hunk's header (row 23) at the top, got row %d", got)
 	}
