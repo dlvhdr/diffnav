@@ -42,7 +42,8 @@ func cacheKey(path string, sideBySide bool) string {
 }
 
 type diffLine struct {
-	item item.Item
+	item    item.Item
+	records []oscRecord
 }
 
 func (o diffLine) GetItem() item.Item {
@@ -95,7 +96,35 @@ type Model struct {
 	useUserDeltaTheme bool
 	preamble          string
 	sb                common.Scrollbar
+	// shown are the lines on screen: the last render while a new one is pending.
+	shown []diffLine
+	// anchor is where to scroll back to once the re-rendered diff is shown.
+	anchor *scrollAnchor
+	// jump is the last hunk jump, for one the view couldn't scroll to the top.
+	jump *hunkJump
 }
+
+// hunkJump is the row a hunk jump went to and the top row the view stopped at.
+type hunkJump struct{ row, top int }
+
+// scrollAnchor is where to scroll back to after a re-render
+type scrollAnchor struct {
+	// whether the user explicitly navigated to the top or bottom
+	edge anchorEdge
+
+	// otherwise - the position the view was in: the line's osc record and the view's offset from its first row.
+	oscRec oscRecord
+	offset int
+}
+
+// anchorEdge is the edge of the diff an anchor sticks to, if any.
+type anchorEdge int
+
+const (
+	edgeNone anchorEdge = iota
+	edgeTop
+	edgeBottom
+)
 
 // SetPreamble stores the preamble text (e.g. commit metadata from git show).
 func (m *Model) SetPreamble(preamble string) {
@@ -228,13 +257,23 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		node.diff = msg.lines
 		if node == m.file || node == m.dir {
-			m.fvp.SetObjects(msg.lines)
+			m.setLines(msg.lines)
 		}
 	}
 
+	edge := edgeNone
+	if k, ok := msg.(tea.KeyPressMsg); ok && !m.fvp.FilterFocused() {
+		if key.Matches(k, ViewportKeyMap.Top) {
+			edge = edgeTop
+		} else if key.Matches(k, ViewportKeyMap.Bottom) {
+			edge = edgeBottom
+		}
+	}
+	row := m.currentRow()
 	fvp, fvpCmd := m.fvp.Update(msg)
 	cmds = append(cmds, fvpCmd)
 	m.fvp = fvp
+	m.reanchor(row, edge)
 
 	return m, tea.Batch(cmds...)
 }
@@ -257,6 +296,8 @@ func (m Model) View() string {
 }
 
 func (m *Model) SetSize(width, height int) tea.Cmd {
+	// Before resizing: the viewport clamps its top row to the new size.
+	m.saveAnchor()
 	m.Width = width
 	m.Height = height
 	m.fvp.SetWidth(m.contentWidth())
@@ -266,8 +307,143 @@ func (m *Model) SetSize(width, height int) tea.Cmd {
 }
 
 func (m *Model) UpdateTheme() tea.Cmd {
+	m.saveAnchor()
 	m.ClearCache()
 	return m.diff()
+}
+
+// saveAnchor remembers the diff osc record at the top of the view (or the selected one) and
+// the view's offset from its first row, so the next render scrolls back to it (anchorRow).
+func (m *Model) saveAnchor() {
+	// there's already a valid anchor
+	if m.anchor != nil {
+		return
+	}
+	if rec, ok := m.currentOSCRecord(); ok {
+		m.anchor = &scrollAnchor{oscRec: rec, offset: m.currentRow() - findOSCRecord(m.shown, rec)}
+	}
+}
+
+// currentOSCRecord returns the first record at or below the current row of the lines on
+// screen, so it is correct even while a new render is pending.
+func (m *Model) currentOSCRecord() (oscRecord, bool) {
+	row := m.currentRow()
+	if row < 0 || m.fvp.GetMatchingItemsOnly() {
+		return oscRecord{}, false
+	}
+	return firstOSCRecord(m.shown, row)
+}
+
+// currentRow is the selected row, or the top visible one without a selection.
+func (m *Model) currentRow() int {
+	if m.SelectionEnabled() {
+		return m.fvp.GetSelectedItemIdx()
+	}
+	return m.fvp.GetItemMetrics().FirstVisibleItemIdx
+}
+
+// reanchor keeps a pending render from undoing a move the user made from row: a jump to
+// the top or bottom (edge) stays there, other moves keep the line they land on.
+func (m *Model) reanchor(row int, edge anchorEdge) {
+	if m.anchor == nil {
+		return
+	}
+	if edge != edgeNone {
+		m.anchor = &scrollAnchor{edge: edge}
+		return
+	}
+	if m.currentRow() == row {
+		return
+	}
+	m.anchor = nil
+	m.saveAnchor()
+}
+
+// GoToHunk moves to the next (dir > 0) or previous (dir < 0) hunk start (its header, or
+// its first line when delta prints none): it scrolls it to the top, or selects it in
+// selection mode. It stays put at the last / first hunk and without OSC 1717 records.
+// Near the end of the diff the view can't scroll a hunk to the top: the next jump then
+// counts from that hunk, not from the top row, while the view still shows the same top row.
+func (m *Model) GoToHunk(dir int) {
+	if m.fvp.GetMatchingItemsOnly() {
+		return
+	}
+	from := m.currentRow()
+	if m.jump != nil && m.jump.top == from {
+		from = m.jump.row
+	}
+	row := hunkRow(m.shown, from, dir)
+	if row < 0 {
+		return
+	}
+	m.showRow(row)
+	m.jump = &hunkJump{row: row, top: m.currentRow()}
+	// A pending render lands on the hunk, not where the view was before.
+	if m.anchor != nil {
+		rec, ok := hunkRecord(m.shown[row])
+		if !ok {
+			rec = m.shown[row].records[0]
+		}
+		m.anchor = &scrollAnchor{oscRec: rec} // a hunk start is the first row of its record
+	}
+}
+
+// setLines shows lines and scrolls to the pending anchor, if any.
+func (m *Model) setLines(lines []diffLine) {
+	m.shown = lines
+	m.jump = nil
+	m.fvp.SetObjects(lines)
+	if m.anchor == nil {
+		return
+	}
+	a := *m.anchor
+	m.anchor = nil
+	switch a.edge {
+	case edgeTop:
+		m.fvp.GoToTop()
+		return
+	case edgeBottom:
+		m.fvp.GoToBottom()
+		return
+	}
+	if m.fvp.GetMatchingItemsOnly() {
+		return
+	}
+	row, ok := anchorRow(lines, a.oscRec, a.offset)
+	if !ok {
+		return
+	}
+	m.showRow(row)
+}
+
+// showRow selects row in selection mode, or scrolls it to the top.
+func (m *Model) showRow(row int) {
+	if m.SelectionEnabled() {
+		m.fvp.SetSelectedItemIdx(row)
+		return
+	}
+	m.fvp.GoToTop()
+	m.fvp.ScrollDown(row)
+}
+
+// anchorRow returns the row offset rows from rec's first row, or false when rec is gone.
+// Rows above it (offset < 0) have no record, like blank or decoration rows. Rows below it
+// are its wrapped rows, so it stops at the line's last row.
+func anchorRow(lines []diffLine, rec oscRecord, offset int) (int, bool) {
+	row := findOSCRecord(lines, rec)
+	if row < 0 {
+		return 0, false
+	}
+	if offset < 0 {
+		return max(row+offset, 0), true
+	}
+	for range offset {
+		if row+1 == len(lines) || !lines[row+1].showsOSCRecord(rec) {
+			break
+		}
+		row++
+	}
+	return row, true
 }
 
 func (m Model) contentWidth() int {
@@ -281,7 +457,7 @@ func (m *Model) diff() tea.Cmd {
 		key := cacheKey(m.file.path, sideBySide)
 		if cached, ok := m.cache[key]; ok && len(cached.diff) != 0 {
 			m.file = cached
-			m.fvp.SetObjects(cached.diff)
+			m.setLines(cached.diff)
 			return nil
 		}
 		node := &cachedNode{
@@ -297,7 +473,7 @@ func (m *Model) diff() tea.Cmd {
 		key := cacheKey(m.dir.path, m.sideBySide)
 		if cached, ok := m.cache[key]; ok && len(cached.diff) != 0 {
 			m.dir = cached
-			m.fvp.SetObjects(cached.diff)
+			m.setLines(cached.diff)
 			return nil
 		}
 		node := &cachedNode{
@@ -363,6 +539,8 @@ func (m Model) dirHeaderView() string {
 
 func (m Model) SetFilePatch(file *gitdiff.File) (Model, tea.Cmd) {
 	m.dir = nil
+	// The rows on screen are another node's until this one is shown.
+	m.anchor, m.shown = nil, nil
 
 	fname := filenode.GetFileName(file)
 	sideBySide := m.sideBySide && !file.IsNew && !file.IsDelete
@@ -370,7 +548,7 @@ func (m Model) SetFilePatch(file *gitdiff.File) (Model, tea.Cmd) {
 	if cached, ok := m.cache[key]; ok {
 		m.file = cached
 		m.updateHeader()
-		m.fvp.SetObjects(cached.diff)
+		m.setLines(cached.diff)
 		return m, nil
 	}
 
@@ -391,12 +569,13 @@ func (m Model) SetFilePatch(file *gitdiff.File) (Model, tea.Cmd) {
 
 func (m Model) SetDirPatch(dirPath string, files []*gitdiff.File) (Model, tea.Cmd) {
 	m.file = nil
+	m.anchor, m.shown = nil, nil
 
 	key := cacheKey(dirPath, m.sideBySide)
 	if cached, ok := m.cache[key]; ok {
 		m.dir = cached
 		m.updateHeader()
-		m.fvp.SetObjects(cached.diff)
+		m.setLines(cached.diff)
 		return m, nil
 	}
 
@@ -428,17 +607,22 @@ func (m *Model) updateHeader() {
 // SetSideBySide updates the diff view mode and re-renders.
 func (m *Model) SetSideBySide(sideBySide bool) tea.Cmd {
 	m.sideBySide = sideBySide
+	m.saveAnchor()
 	return m.diff()
 }
 
 // ScrollUp scrolls the viewport up by the given number of lines.
 func (m *Model) ScrollUp(lines int) {
+	row := m.currentRow()
 	m.fvp.ScrollUp(lines)
+	m.reanchor(row, edgeNone)
 }
 
 // ScrollDown scrolls the viewport down by the given number of lines.
 func (m *Model) ScrollDown(lines int) {
+	row := m.currentRow()
 	m.fvp.ScrollDown(lines)
+	m.reanchor(row, edgeNone)
 }
 
 // ScrollBottom scrolls the viewport to the bottom.
@@ -488,7 +672,7 @@ func (m *Model) diffFile(node *cachedNode, width int) tea.Cmd {
 			return common.ErrMsg{Err: err}
 		}
 
-		return diffContentMsg{cacheKey: key, node: node, lines: stringToDiffLines(string(out))}
+		return diffContentMsg{cacheKey: key, node: node, lines: parseDeltaOutput(string(out))}
 	}
 }
 
@@ -522,11 +706,11 @@ func (m *Model) diffDir(dir *cachedNode, width int, sideBySide bool, preamble st
 			return common.ErrMsg{Err: err}
 		}
 
-		text := string(out)
+		lines := parseDeltaOutput(string(out))
 		if preamble != "" {
-			text = m.renderPreamble(preamble) + "\n" + text
+			lines = append(stringToDiffLines(m.renderPreamble(preamble)), lines...)
 		}
-		return diffContentMsg{cacheKey: key, node: dir, lines: stringToDiffLines(text)}
+		return diffContentMsg{cacheKey: key, node: dir, lines: lines}
 	}
 }
 
@@ -623,10 +807,11 @@ type deltaOpts struct {
 	UseUserDeltaTheme bool
 }
 
-// makeDeltaEnv sets side-by-side like `git -c delta.side-by-side=...` would.
-// The --side-by-side flag would override the user's line-number format and can't turn it off.
+// makeDeltaEnv asks for OSC 1717 line metadata and, with the user's theme, sets side-by-side
+// like `git -c delta.side-by-side=...` would. The --side-by-side flag would override the
+// user's line-number format and can't turn it off.
 func makeDeltaEnv(opts deltaOpts) []string {
-	env := os.Environ()
+	env := append(os.Environ(), "OSC1717=V1")
 	if !opts.UseUserDeltaTheme {
 		return env
 	}
