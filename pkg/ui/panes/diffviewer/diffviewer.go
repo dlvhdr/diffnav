@@ -43,7 +43,7 @@ func cacheKey(path string, sideBySide bool) string {
 
 type diffLine struct {
 	item    item.Item
-	records []record
+	records []oscRecord
 }
 
 func (o diffLine) GetItem() item.Item {
@@ -102,11 +102,13 @@ type Model struct {
 	anchor *scrollAnchor
 }
 
-// scrollAnchor is where to scroll back to after a re-render: the top or bottom of the
-// diff, or a diff line and the view's offset from its first row.
+// scrollAnchor is where to scroll back to after a re-render
 type scrollAnchor struct {
-	edge   anchorEdge
-	rec    record
+	// whether the user explicitly navigated to the top or bottom
+	edge anchorEdge
+
+	// otherwise - the position the view was in: the line's osc record and the view's offset from its first row.
+	oscRec oscRecord
 	offset int
 }
 
@@ -290,7 +292,7 @@ func (m Model) View() string {
 
 func (m *Model) SetSize(width, height int) tea.Cmd {
 	// Before resizing: the viewport clamps its top row to the new size.
-	m.keepPosition()
+	m.saveAnchor()
 	m.Width = width
 	m.Height = height
 	m.fvp.SetWidth(m.contentWidth())
@@ -300,32 +302,31 @@ func (m *Model) SetSize(width, height int) tea.Cmd {
 }
 
 func (m *Model) UpdateTheme() tea.Cmd {
-	m.keepPosition()
+	m.saveAnchor()
 	m.ClearCache()
 	return m.diff()
 }
 
-// keepPosition remembers the diff line at the top of the view (or the selected one) and
+// saveAnchor remembers the diff osc record at the top of the view (or the selected one) and
 // the view's offset from its first row, so the next render scrolls back to it (anchorRow).
-func (m *Model) keepPosition() {
-	// A pending anchor still holds: the view can't have moved since without a reanchor,
-	// and a resize may already have clamped it.
+func (m *Model) saveAnchor() {
+	// there's already a valid anchor
 	if m.anchor != nil {
 		return
 	}
-	if rec, ok := m.currentRecord(); ok {
-		m.anchor = &scrollAnchor{rec: rec, offset: m.currentRow() - findRecord(m.shown, rec)}
+	if rec, ok := m.currentOSCRecord(); ok {
+		m.anchor = &scrollAnchor{oscRec: rec, offset: m.currentRow() - findOSCRecord(m.shown, rec)}
 	}
 }
 
-// currentRecord returns the first record at or below the current row of the lines on
-// screen, so it is right while a new render is pending too.
-func (m *Model) currentRecord() (record, bool) {
+// currentOSCRecord returns the first record at or below the current row of the lines on
+// screen, so it is correct even while a new render is pending.
+func (m *Model) currentOSCRecord() (oscRecord, bool) {
 	row := m.currentRow()
 	if row < 0 || m.fvp.GetMatchingItemsOnly() {
-		return record{}, false
+		return oscRecord{}, false
 	}
-	return firstRecord(m.shown, row)
+	return firstOSCRecord(m.shown, row)
 }
 
 // currentRow is the selected row, or the top visible one without a selection.
@@ -350,7 +351,7 @@ func (m *Model) reanchor(row int, edge anchorEdge) {
 		return
 	}
 	m.anchor = nil
-	m.keepPosition()
+	m.saveAnchor()
 }
 
 // setLines shows lines and scrolls to the pending anchor, if any.
@@ -373,7 +374,7 @@ func (m *Model) setLines(lines []diffLine) {
 	if m.fvp.GetMatchingItemsOnly() {
 		return
 	}
-	row, ok := anchorRow(lines, a.rec, a.offset)
+	row, ok := anchorRow(lines, a.oscRec, a.offset)
 	if !ok {
 		return
 	}
@@ -388,8 +389,8 @@ func (m *Model) setLines(lines []diffLine) {
 // anchorRow returns the row offset rows from rec's first row, or false when rec is gone.
 // Rows above it (offset < 0) have no record, like blank or decoration rows. Rows below it
 // are its wrapped rows, so it stops at the line's last row.
-func anchorRow(lines []diffLine, rec record, offset int) (int, bool) {
-	row := findRecord(lines, rec)
+func anchorRow(lines []diffLine, rec oscRecord, offset int) (int, bool) {
+	row := findOSCRecord(lines, rec)
 	if row < 0 {
 		return 0, false
 	}
@@ -397,7 +398,7 @@ func anchorRow(lines []diffLine, rec record, offset int) (int, bool) {
 		return max(row+offset, 0), true
 	}
 	for range offset {
-		if row+1 == len(lines) || !lines[row+1].shows(rec) {
+		if row+1 == len(lines) || !lines[row+1].showsOSCRecord(rec) {
 			break
 		}
 		row++
@@ -566,7 +567,7 @@ func (m *Model) updateHeader() {
 // SetSideBySide updates the diff view mode and re-renders.
 func (m *Model) SetSideBySide(sideBySide bool) tea.Cmd {
 	m.sideBySide = sideBySide
-	m.keepPosition()
+	m.saveAnchor()
 	return m.diff()
 }
 

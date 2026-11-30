@@ -11,14 +11,21 @@ import (
 // OSC 1717 diff line metadata (https://github.com/stefanhaller/diff-line-metadata-spec).
 // Delta >= 0.20 emits it when OSC1717=V1 is set; older versions ignore the variable.
 const (
-	osc1717Prefix    = "\x1b]1717;"
-	osc1717Term      = "\x1b\\"
-	osc1717Handshake = osc1717Prefix + "1" + osc1717Term
+	osc1717Prefix       = "\x1b]1717;"
+	osc1717Term         = "\x1b\\"
+	osc1717Handshake    = osc1717Prefix + "1" + osc1717Term
+	osc1717Version      = "1"
+	osc1717VersionField = 0
+	osc1717TypeField    = 1
+	osc1717NewLineField = 2
+	osc1717OldLineField = 3
+	osc1717FileField    = 4
+	osc1717NumFields    = 5
 )
 
-// record says which diff line a row shows.
+// oscRecord says which diff line a row shows.
 // Kind is c (context), a (added), d (deleted), f (file header) or h (hunk header).
-type record struct {
+type oscRecord struct {
 	Kind    byte
 	NewLine int
 	OldLine int
@@ -36,48 +43,54 @@ func parseDeltaOutput(out string) []diffLine {
 	rows := strings.Split(rest, "\n")
 	lines := make([]diffLine, len(rows))
 	for i, row := range rows {
-		text, records := parseRecords(row)
+		text, records := parseOSCRecords(row)
 		lines[i] = diffLine{item: item.NewItem(text), records: records}
 	}
 	return lines
 }
 
-// parseRecords removes the OSC 1717 sequences from a row and returns them.
-func parseRecords(row string) (string, []record) {
+// parseOSCRecords removes the OSC 1717 sequences from a row and returns them.
+func parseOSCRecords(row string) (string, []oscRecord) {
 	if !strings.Contains(row, osc1717Prefix) {
 		return row, nil
 	}
-	var records []record
+	var records []oscRecord
 	var b strings.Builder
 	for {
 		before, after, ok := strings.Cut(row, osc1717Prefix)
 		if !ok {
 			break
 		}
-		body, rest, ok := strings.Cut(after, osc1717Term)
+		oscRecord, diffLine, ok := strings.Cut(after, osc1717Term)
 		if !ok {
 			break // unterminated: kept as text
 		}
 		b.WriteString(before)
-		if r, ok := parseRecord(body); ok {
+		if r, ok := parseOSCRecord(oscRecord); ok {
 			records = append(records, r)
 		}
-		row = rest
+		row = diffLine
 	}
 	b.WriteString(row)
 	return b.String(), records
 }
 
-// parseRecord parses "<version>;<type>;<new>;<old>;<file>".
-func parseRecord(body string) (record, bool) {
-	fields := strings.SplitN(body, ";", 5)
-	if len(fields) != 5 || fields[0] != "1" || len(fields[1]) != 1 ||
-		!strings.Contains("cadfh", fields[1]) {
-		return record{}, false
+// parseOSCRecord parses "<version>;<type>;<new>;<old>;<file>".
+func parseOSCRecord(body string) (oscRecord, bool) {
+	fields := strings.SplitN(body, ";", osc1717NumFields)
+	if len(fields) != osc1717NumFields || fields[osc1717VersionField] != osc1717Version ||
+		len(fields[osc1717TypeField]) != 1 ||
+		!strings.Contains("cadfh", fields[osc1717TypeField]) {
+		return oscRecord{}, false
 	}
-	newLine, _ := strconv.Atoi(fields[2])
-	oldLine, _ := strconv.Atoi(fields[3])
-	r := record{Kind: fields[1][0], NewLine: newLine, OldLine: oldLine, File: unquote(fields[4])}
+	newLine, _ := strconv.Atoi(fields[osc1717NewLineField])
+	oldLine, _ := strconv.Atoi(fields[osc1717OldLineField])
+	r := oscRecord{
+		Kind:    fields[osc1717TypeField][0],
+		NewLine: newLine,
+		OldLine: oldLine,
+		File:    unquote(fields[osc1717FileField]),
+	}
 	return r, true
 }
 
@@ -97,29 +110,29 @@ func unquote(file string) string {
 	return file
 }
 
-// firstRecord returns the first record at or below row.
-func firstRecord(lines []diffLine, row int) (record, bool) {
+// firstOSCRecord returns the first record at or below row.
+func firstOSCRecord(lines []diffLine, row int) (oscRecord, bool) {
 	for i := max(row, 0); i < len(lines); i++ {
 		if len(lines[i].records) > 0 {
 			return lines[i].records[0], true
 		}
 	}
-	return record{}, false
+	return oscRecord{}, false
 }
 
-// findRecord returns the first row showing the same diff line as want, or -1.
-func findRecord(lines []diffLine, want record) int {
-	return slices.IndexFunc(lines, func(l diffLine) bool { return l.shows(want) })
+// findOSCRecord returns the first row showing the same diff line as want, or -1.
+func findOSCRecord(lines []diffLine, want oscRecord) int {
+	return slices.IndexFunc(lines, func(l diffLine) bool { return l.showsOSCRecord(want) })
 }
 
-// shows reports whether the row shows the same diff line as want.
-func (o diffLine) shows(want record) bool {
-	return slices.ContainsFunc(o.records, func(r record) bool { return sameLine(r, want) })
+// showsOSCRecord reports whether the row shows the same diff line as want.
+func (o diffLine) showsOSCRecord(want oscRecord) bool {
+	return slices.ContainsFunc(o.records, func(r oscRecord) bool { return sameLine(r, want) })
 }
 
 // sameLine reports whether r is the same diff line as want: in the same file, d by old line,
 // c and a by new line, f and h by kind and new line.
-func sameLine(r, want record) bool {
+func sameLine(r, want oscRecord) bool {
 	if r.File != want.File {
 		return false
 	}

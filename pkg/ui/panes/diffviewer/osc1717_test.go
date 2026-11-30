@@ -14,6 +14,7 @@ import (
 
 func osc(body string) string { return osc1717Prefix + body + osc1717Term }
 
+// osc1717 structure: "<version>;<type>;<new>;<old>;<file>".
 func TestParseDeltaOutput(t *testing.T) {
 	out := osc1717Handshake + osc("1;f;;;a.go") + "a.go\n" +
 		osc("1;h;10;;a.go") + "@@\n" +
@@ -26,7 +27,7 @@ func TestParseDeltaOutput(t *testing.T) {
 	if len(lines) != 6 {
 		t.Fatalf("expected 6 rows, got %d", len(lines))
 	}
-	want := [][]record{
+	want := [][]oscRecord{
 		{{Kind: 'f', File: "a.go"}},
 		{{Kind: 'h', NewLine: 10, File: "a.go"}},
 		nil,
@@ -53,7 +54,7 @@ func TestParseRecords_UnquotesFileName(t *testing.T) {
 		`"\303\244.txt"`: "ä.txt",   // a rename keeps git's quotes
 		`a\q.txt`:        `a\q.txt`, // not a valid escape: kept as is
 	} {
-		_, records := parseRecords(osc("1;c;1;;"+raw) + "x")
+		_, records := parseOSCRecords(osc("1;c;1;;"+raw) + "x")
 		if len(records) != 1 || records[0].File != want {
 			t.Errorf("%s: expected file %q, got %+v", raw, want, records)
 		}
@@ -85,7 +86,7 @@ func TestParseDeltaOutput_RealDelta(t *testing.T) {
 		t.Skip("delta has no OSC 1717 support")
 	}
 
-	var got []record
+	var got []oscRecord
 	for _, l := range parseDeltaOutput(string(out)) {
 		for _, r := range l.records {
 			if r.Kind == 'c' || r.Kind == 'a' || r.Kind == 'd' {
@@ -93,7 +94,7 @@ func TestParseDeltaOutput_RealDelta(t *testing.T) {
 			}
 		}
 	}
-	want := []record{
+	want := []oscRecord{
 		{Kind: 'c', NewLine: 1, File: "a;b.go"},
 		{Kind: 'c', NewLine: 1, File: "a;b.go"},
 		{Kind: 'd', NewLine: 2, OldLine: 2, File: "a;b.go"},
@@ -104,12 +105,12 @@ func TestParseDeltaOutput_RealDelta(t *testing.T) {
 	}
 }
 
-func row(records ...record) diffLine {
+func row(records ...oscRecord) diffLine {
 	return diffLine{item: item.NewItem("x"), records: records}
 }
 
 // ctxLine is a context line n of a.go.
-func ctxLine(n int) record { return record{Kind: 'c', NewLine: n, File: "a.go"} }
+func ctxLine(n int) oscRecord { return oscRecord{Kind: 'c', NewLine: n, File: "a.go"} }
 
 // unifiedAndSbs returns lines 1 to 20 of a.go in unified, and side by side with a
 // decoration row before every line.
@@ -139,12 +140,12 @@ func rendered(m Model, lines []diffLine) Model {
 }
 
 func TestFindRecord(t *testing.T) {
-	a := func(n int) record { return record{Kind: 'a', NewLine: n, File: "a.go"} }
-	d := func(n, o int) record { return record{Kind: 'd', NewLine: n, OldLine: o, File: "a.go"} }
+	a := func(n int) oscRecord { return oscRecord{Kind: 'a', NewLine: n, File: "a.go"} }
+	d := func(n, o int) oscRecord { return oscRecord{Kind: 'd', NewLine: n, OldLine: o, File: "a.go"} }
 	// Side-by-side: a modification is one row with d and a.
 	lines := []diffLine{
-		row(record{Kind: 'f', File: "a.go"}),
-		row(record{Kind: 'h', NewLine: 1, File: "a.go"}),
+		row(oscRecord{Kind: 'f', File: "a.go"}),
+		row(oscRecord{Kind: 'h', NewLine: 1, File: "a.go"}),
 		row(ctxLine(1), ctxLine(1)),
 		row(d(2, 2), a(2)),
 		row(a(3)),
@@ -153,20 +154,20 @@ func TestFindRecord(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		want record
+		want oscRecord
 		row  int
 	}{
 		{"deleted by old line", d(99, 2), 3},
 		{"deleted, other old line", d(2, 99), -1},
 		{"added on the right of a row", a(2), 3},
 		{"added", a(3), 4},
-		{"hunk", record{Kind: 'h', NewLine: 1, File: "a.go"}, 1},
-		{"file", record{Kind: 'f', File: "a.go"}, 0},
+		{"hunk", oscRecord{Kind: 'h', NewLine: 1, File: "a.go"}, 1},
+		{"file", oscRecord{Kind: 'f', File: "a.go"}, 0},
 		{"past the end", ctxLine(9), -1},
-		{"other file", record{Kind: 'c', NewLine: 1, File: "b.go"}, -1},
+		{"other file", oscRecord{Kind: 'c', NewLine: 1, File: "b.go"}, -1},
 	}
 	for _, tt := range tests {
-		if got := findRecord(lines, tt.want); got != tt.row {
+		if got := findOSCRecord(lines, tt.want); got != tt.row {
 			t.Errorf("%s: expected row %d, got %d", tt.name, tt.row, got)
 		}
 	}
@@ -209,7 +210,7 @@ func TestSetSideBySide_UserMoveDuringRender(t *testing.T) {
 		m, _ = m.Update(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
 		m = rendered(m, sbs)
 		metrics := m.fvp.GetItemMetrics()
-		got, _ := firstRecord(sbs, metrics.FirstVisibleItemIdx)
+		got, _ := firstOSCRecord(sbs, metrics.FirstVisibleItemIdx)
 		switch {
 		case key == "g" && metrics.FirstVisibleItemIdx != 0:
 			t.Errorf("g: expected the top, got row %d", metrics.FirstVisibleItemIdx)
@@ -244,13 +245,18 @@ func TestSetSideBySide_WheelDuringRender(t *testing.T) {
 	m.ScrollDown(3)       // the wheel moves the old render
 	m = rendered(m, sbs)
 
-	if got, _ := firstRecord(sbs, m.fvp.GetItemMetrics().FirstVisibleItemIdx); got != ctxLine(9) {
+	if got, _ := firstOSCRecord(
+		sbs,
+		m.fvp.GetItemMetrics().FirstVisibleItemIdx,
+	); got != ctxLine(
+		9,
+	) {
 		t.Fatalf("expected line 9 at the top, got line %d", got.NewLine)
 	}
 }
 
 func TestSwitchToUncachedNode_HasNoRecord(t *testing.T) {
-	a := []diffLine{row(record{Kind: 'c', NewLine: 40, File: "a.go"})}
+	a := []diffLine{row(oscRecord{Kind: 'c', NewLine: 40, File: "a.go"})}
 	b := &gitdiff.File{OldName: "b.go", NewName: "b.go"}
 	switches := map[string]func(Model) Model{
 		"file": func(m Model) Model { m, _ = m.SetFilePatch(b); return m },
@@ -261,7 +267,7 @@ func TestSwitchToUncachedNode_HasNoRecord(t *testing.T) {
 		m.SetSize(80, 6)
 		m.setLines(a)
 		m = switchTo(m)
-		if rec, ok := m.currentRecord(); ok {
+		if rec, ok := m.currentOSCRecord(); ok {
 			t.Errorf("%s: expected no record before the render lands, got %+v", name, rec)
 		}
 	}
@@ -307,7 +313,7 @@ func TestAnchorRow(t *testing.T) {
 	lines := []diffLine{row(), row(ctxLine(1)), row(ctxLine(1)), row(ctxLine(2))}
 	tests := []struct {
 		name   string
-		rec    record
+		rec    oscRecord
 		offset int
 		row    int
 		ok     bool
