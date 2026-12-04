@@ -28,14 +28,14 @@ func TestParseDeltaOutput(t *testing.T) {
 		t.Fatalf("expected 6 rows, got %d", len(lines))
 	}
 	want := [][]oscRecord{
-		{{Kind: 'f', File: "a.go"}},
-		{{Kind: 'h', NewLine: 10, File: "a.go"}},
+		{{Kind: osc1717KindFileHeader, File: "a.go"}},
+		{{Kind: osc1717KindHunkHeader, NewLine: 10, File: "a.go"}},
 		nil,
 		{
-			{Kind: 'd', NewLine: 10, OldLine: 9, File: "a.go"},
-			{Kind: 'a', NewLine: 10, File: "a.go"},
+			{Kind: osc1717KindDeleted, NewLine: 10, OldLine: 9, File: "a.go"},
+			{Kind: osc1717KindAdded, NewLine: 10, File: "a.go"},
 		},
-		{{Kind: 'c', NewLine: 11, File: "dir;b.go"}},
+		{{Kind: osc1717KindContext, NewLine: 11, File: "dir;b.go"}},
 		nil, // unknown type and version
 	}
 	for i, l := range lines {
@@ -89,16 +89,16 @@ func TestParseDeltaOutput_RealDelta(t *testing.T) {
 	var got []oscRecord
 	for _, l := range parseDeltaOutput(string(out)) {
 		for _, r := range l.records {
-			if r.Kind == 'c' || r.Kind == 'a' || r.Kind == 'd' {
+			if r.Kind == osc1717KindContext || r.Kind == osc1717KindAdded || r.Kind == osc1717KindDeleted {
 				got = append(got, r)
 			}
 		}
 	}
 	want := []oscRecord{
-		{Kind: 'c', NewLine: 1, File: "a;b.go"},
-		{Kind: 'c', NewLine: 1, File: "a;b.go"},
-		{Kind: 'd', NewLine: 2, OldLine: 2, File: "a;b.go"},
-		{Kind: 'a', NewLine: 2, File: "a;b.go"},
+		{Kind: osc1717KindContext, NewLine: 1, File: "a;b.go"},
+		{Kind: osc1717KindContext, NewLine: 1, File: "a;b.go"},
+		{Kind: osc1717KindDeleted, NewLine: 2, OldLine: 2, File: "a;b.go"},
+		{Kind: osc1717KindAdded, NewLine: 2, File: "a;b.go"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected %+v, got %+v", want, got)
@@ -110,7 +110,7 @@ func row(records ...oscRecord) diffLine {
 }
 
 // ctxLine is a context line n of a.go.
-func ctxLine(n int) oscRecord { return oscRecord{Kind: 'c', NewLine: n, File: "a.go"} }
+func ctxLine(n int) oscRecord { return oscRecord{Kind: osc1717KindContext, NewLine: n, File: "a.go"} }
 
 // unifiedAndSbs returns lines 1 to 20 of a.go in unified, and side by side with a
 // decoration row before every line.
@@ -140,12 +140,12 @@ func rendered(m Model, lines []diffLine) Model {
 }
 
 func TestFindRecord(t *testing.T) {
-	a := func(n int) oscRecord { return oscRecord{Kind: 'a', NewLine: n, File: "a.go"} }
-	d := func(n, o int) oscRecord { return oscRecord{Kind: 'd', NewLine: n, OldLine: o, File: "a.go"} }
+	a := func(n int) oscRecord { return oscRecord{Kind: osc1717KindAdded, NewLine: n, File: "a.go"} }
+	d := func(n, o int) oscRecord { return oscRecord{Kind: osc1717KindDeleted, NewLine: n, OldLine: o, File: "a.go"} }
 	// Side-by-side: a modification is one row with d and a.
 	lines := []diffLine{
-		row(oscRecord{Kind: 'f', File: "a.go"}),
-		row(oscRecord{Kind: 'h', NewLine: 1, File: "a.go"}),
+		row(oscRecord{Kind: osc1717KindFileHeader, File: "a.go"}),
+		row(oscRecord{Kind: osc1717KindHunkHeader, NewLine: 1, File: "a.go"}),
 		row(ctxLine(1), ctxLine(1)),
 		row(d(2, 2), a(2)),
 		row(a(3)),
@@ -161,10 +161,10 @@ func TestFindRecord(t *testing.T) {
 		{"deleted, other old line", d(2, 99), -1},
 		{"added on the right of a row", a(2), 3},
 		{"added", a(3), 4},
-		{"hunk", oscRecord{Kind: 'h', NewLine: 1, File: "a.go"}, 1},
-		{"file", oscRecord{Kind: 'f', File: "a.go"}, 0},
+		{"hunk", oscRecord{Kind: osc1717KindHunkHeader, NewLine: 1, File: "a.go"}, 1},
+		{"file", oscRecord{Kind: osc1717KindFileHeader, File: "a.go"}, 0},
 		{"past the end", ctxLine(9), -1},
-		{"other file", oscRecord{Kind: 'c', NewLine: 1, File: "b.go"}, -1},
+		{"other file", oscRecord{Kind: osc1717KindContext, NewLine: 1, File: "b.go"}, -1},
 	}
 	for _, tt := range tests {
 		if got := findOSCRecord(lines, tt.want); got != tt.row {
@@ -256,7 +256,7 @@ func TestSetSideBySide_WheelDuringRender(t *testing.T) {
 }
 
 func TestSwitchToUncachedNode_HasNoRecord(t *testing.T) {
-	a := []diffLine{row(oscRecord{Kind: 'c', NewLine: 40, File: "a.go"})}
+	a := []diffLine{row(oscRecord{Kind: osc1717KindContext, NewLine: 40, File: "a.go"})}
 	b := &gitdiff.File{OldName: "b.go", NewName: "b.go"}
 	switches := map[string]func(Model) Model{
 		"file": func(m Model) Model { m, _ = m.SetFilePatch(b); return m },

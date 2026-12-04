@@ -10,17 +10,23 @@ import (
 
 // OSC 1717 diff line metadata (https://github.com/stefanhaller/diff-line-metadata-spec).
 // Delta >= 0.20 emits it when OSC1717=V1 is set; older versions ignore the variable.
+
 const (
-	osc1717Prefix       = "\x1b]1717;"
-	osc1717Term         = "\x1b\\"
-	osc1717Handshake    = osc1717Prefix + "1" + osc1717Term
-	osc1717Version      = "1"
-	osc1717VersionField = 0
-	osc1717TypeField    = 1
-	osc1717NewLineField = 2
-	osc1717OldLineField = 3
-	osc1717FileField    = 4
-	osc1717NumFields    = 5
+	osc1717Prefix         = "\x1b]1717;"
+	osc1717Term           = "\x1b\\"
+	osc1717Handshake      = osc1717Prefix + "1" + osc1717Term
+	osc1717Version        = "1"
+	osc1717VersionField   = 0
+	osc1717TypeField      = 1
+	osc1717NewLineField   = 2
+	osc1717OldLineField   = 3
+	osc1717FileField      = 4
+	osc1717NumFields      = 5
+	osc1717KindDeleted    = 'd'
+	osc1717KindContext    = 'c'
+	osc1717KindAdded      = 'a'
+	osc1717KindFileHeader = 'f'
+	osc1717KindHunkHeader = 'h'
 )
 
 // oscRecord says which diff line a row shows.
@@ -137,10 +143,11 @@ func sameLine(r, want oscRecord) bool {
 		return false
 	}
 	switch want.Kind {
-	case 'd':
-		return r.Kind == 'd' && r.OldLine == want.OldLine
-	case 'c', 'a':
-		return (r.Kind == 'c' || r.Kind == 'a') && r.NewLine == want.NewLine
+	case osc1717KindDeleted:
+		return r.Kind == osc1717KindDeleted && r.OldLine == want.OldLine
+	case osc1717KindContext, osc1717KindAdded:
+		return (r.Kind == osc1717KindContext || r.Kind == osc1717KindAdded) &&
+			r.NewLine == want.NewLine
 	default:
 		return r.Kind == want.Kind && r.NewLine == want.NewLine
 	}
