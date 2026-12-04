@@ -89,7 +89,8 @@ func TestParseDeltaOutput_RealDelta(t *testing.T) {
 	var got []oscRecord
 	for _, l := range parseDeltaOutput(string(out)) {
 		for _, r := range l.records {
-			if r.Kind == osc1717KindContext || r.Kind == osc1717KindAdded || r.Kind == osc1717KindDeleted {
+			if r.Kind == osc1717KindContext || r.Kind == osc1717KindAdded ||
+				r.Kind == osc1717KindDeleted {
 				got = append(got, r)
 			}
 		}
@@ -110,7 +111,11 @@ func row(records ...oscRecord) diffLine {
 }
 
 // ctxLine is a context line n of a.go.
-func ctxLine(n int) oscRecord { return oscRecord{Kind: osc1717KindContext, NewLine: n, File: "a.go"} }
+func ctxLine(
+	n int,
+) oscRecord {
+	return oscRecord{Kind: osc1717KindContext, NewLine: n, File: "a.go"}
+}
 
 // unifiedAndSbs returns lines 1 to 20 of a.go in unified, and side by side with a
 // decoration row before every line.
@@ -141,7 +146,9 @@ func rendered(m Model, lines []diffLine) Model {
 
 func TestFindRecord(t *testing.T) {
 	a := func(n int) oscRecord { return oscRecord{Kind: osc1717KindAdded, NewLine: n, File: "a.go"} }
-	d := func(n, o int) oscRecord { return oscRecord{Kind: osc1717KindDeleted, NewLine: n, OldLine: o, File: "a.go"} }
+	d := func(n, o int) oscRecord {
+		return oscRecord{Kind: osc1717KindDeleted, NewLine: n, OldLine: o, File: "a.go"}
+	}
 	// Side-by-side: a modification is one row with d and a.
 	lines := []diffLine{
 		row(oscRecord{Kind: osc1717KindFileHeader, File: "a.go"}),
