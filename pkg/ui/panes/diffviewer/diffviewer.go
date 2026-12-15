@@ -380,11 +380,7 @@ func (m *Model) GoToHunk(dir int) {
 	m.jump = &hunkJump{row: row, top: m.currentRow()}
 	// A pending render lands on the hunk, not where the view was before.
 	if m.anchor != nil {
-		rec, ok := hunkRecord(m.shown[row])
-		if !ok {
-			rec = m.shown[row].records[0]
-		}
-		m.anchor = &scrollAnchor{oscRec: rec} // a hunk start is the first row of its record
+		m.anchor = &scrollAnchor{oscRec: m.shown[row].records[0]}
 	}
 }
 

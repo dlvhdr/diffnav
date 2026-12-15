@@ -179,42 +179,41 @@ func hunkRow(lines []diffLine, row, dir int) int {
 // deletion hunk (possible with -U0) is still missed: added lines have no old line.
 func hunkStarts(lines []diffLine) []int {
 	var starts []int
-	var hunk oscRecord   // the current hunk's h record, if it has one
-	file, last := "", -1 // the current hunk's file and highest new line, -1 after a header
-	old := -1            // the next old line, -1 until a deleted line gives it
-	open := false
+	var hunk oscRecord  // the current hunk's h record, if it has one
+	var file string     // the current hunk's file, "" after a file header
+	last, old := -1, -1 // the highest new line and the next old line, -1 when unknown
 	for i, l := range lines {
 		if len(l.records) == 0 {
 			continue
 		}
-		if h, ok := hunkRecord(l); ok {
-			if !open || h != hunk {
+		r := l.records[0]
+		switch r.Kind {
+		case osc1717KindHunkHeader:
+			if r != hunk {
 				starts = append(starts, i)
 			}
-			open, hunk, file, last, old = true, h, h.File, -1, -1
+			hunk, file, last, old = r, r.File, -1, -1
 			continue
-		}
-		r := l.records[0]
-		if r.Kind == osc1717KindFileHeader {
-			open = false
+		case osc1717KindFileHeader:
+			hunk, file = oscRecord{}, ""
 			continue
 		}
 		if i > 0 && slices.Equal(l.records, lines[i-1].records) {
 			continue // a wrapped row of the same line
 		}
 		n, del := 0, oscRecord{}
-		for _, r := range l.records {
-			n = max(n, r.NewLine)
-			if r.Kind == osc1717KindDeleted {
-				del = r
+		for _, rec := range l.records {
+			n = max(n, rec.NewLine)
+			if rec.Kind == osc1717KindDeleted {
+				del = rec
 			}
 		}
 		// Within a hunk, new lines go up by at most one per line and deleted lines
 		// follow the old lines.
-		if !open || r.File != file || (last >= 0 && n > last+1) ||
+		if r.File != file || (last >= 0 && n > last+1) ||
 			(del.Kind == osc1717KindDeleted && old >= 0 && del.OldLine > old) {
 			starts = append(starts, i)
-			open, hunk, file, last, old = true, oscRecord{}, r.File, n, -1
+			hunk, file, last, old = oscRecord{}, r.File, n, -1
 		}
 		last = max(last, n)
 		switch {
@@ -225,14 +224,4 @@ func hunkStarts(lines []diffLine) []int {
 		}
 	}
 	return starts
-}
-
-// hunkRecord returns the row's h record, if any.
-func hunkRecord(l diffLine) (oscRecord, bool) {
-	for _, r := range l.records {
-		if r.Kind == osc1717KindHunkHeader {
-			return r, true
-		}
-	}
-	return oscRecord{}, false
 }
