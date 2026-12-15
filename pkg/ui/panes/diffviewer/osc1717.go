@@ -157,11 +157,16 @@ func sameLine(r, want oscRecord) bool {
 // one before it (dir < 0), or -1.
 func hunkRow(lines []diffLine, row, dir int) int {
 	starts := hunkStarts(lines)
-	if dir < 0 {
-		slices.Reverse(starts)
+	if dir > 0 {
+		for _, s := range starts {
+			if s > row {
+				return s
+			}
+		}
+		return -1
 	}
-	for _, s := range starts {
-		if (s-row)*dir > 0 {
+	for _, s := range slices.Backward(starts) {
+		if s < row {
 			return s
 		}
 	}
