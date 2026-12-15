@@ -441,14 +441,23 @@ func TestHunkStarts_RealDelta(t *testing.T) {
 
 	withoutH := func(lines []diffLine) []diffLine {
 		for i, l := range lines {
-			lines[i].records = slices.DeleteFunc(slices.Clone(l.records), func(r oscRecord) bool {
+			lines[i].records = slices.DeleteFunc(l.records, func(r oscRecord) bool {
 				return r.Kind == osc1717KindHunkHeader
 			})
 		}
 		return lines
 	}
 	for _, context := range []string{"-U0", "-U1", "-U3"} {
-		cmd := exec.Command("git", "diff", "--no-index", "--no-color", context, "a.txt", "b.txt")
+		cmd := exec.Command(
+			"git",
+			"diff",
+			"--no-index",
+			"--no-color",
+			"--no-ext-diff",
+			context,
+			"a.txt",
+			"b.txt",
+		)
 		cmd.Dir = dir
 		patch, err := cmd.Output()
 		if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
@@ -547,14 +556,16 @@ func TestGoToHunk_NearTheEnd(t *testing.T) {
 	if top() != 8 {
 		t.Fatalf("expected [ twice from the last hunk to show row 8, got row %d", top())
 	}
-	if m.GoToHunk(-1); top() != 4 {
+	m.GoToHunk(-1)
+	if top() != 4 {
 		t.Fatalf("expected [ to reach the second hunk (row 4), got row %d", top())
 	}
 
 	m.GoToHunk(1)
 	m.GoToHunk(1) // row 10, which stays at row 8
 	m.SetSelectionEnabled(true)
-	if m.GoToHunk(-1); m.fvp.GetSelectedItemIdx() != 4 {
+	m.GoToHunk(-1)
+	if m.fvp.GetSelectedItemIdx() != 4 {
 		t.Fatalf("expected [ from the selected row 8 to select row 4, got row %d",
 			m.fvp.GetSelectedItemIdx())
 	}
