@@ -100,7 +100,7 @@ type Model struct {
 	shown []diffLine
 	// anchor is where to scroll back to once the re-rendered diff is shown.
 	anchor *scrollAnchor
-	// jump is the last hunk jump, for one the view couldn't scroll to the top.
+	// jump is the last hunk jump when the view couldn't scroll it to the top.
 	jump *hunkJump
 }
 
@@ -377,7 +377,10 @@ func (m *Model) GoToHunk(dir int) {
 		return
 	}
 	m.showRow(row)
-	m.jump = &hunkJump{row: row, top: m.currentRow()}
+	m.jump = nil
+	if top := m.currentRow(); top != row {
+		m.jump = &hunkJump{row: row, top: top}
+	}
 	// A pending render lands on the hunk, not where the view was before.
 	if m.anchor != nil {
 		m.anchor = &scrollAnchor{oscRec: m.shown[row].records[0]}
