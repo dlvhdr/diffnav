@@ -173,15 +173,10 @@ func hunkRow(lines []diffLine, row, dir int) int {
 	return -1
 }
 
-// hunkStarts returns the first row of each hunk: the first row of its header (delta
-// decorates it over several rows with the same h record) or, when delta printed no
-// header, its first line. Delta 0.20.x skips the header of a hunk with no code fragment
-// when the hunk-header style shows no line number or file, as diffnav's own does; delta
-// main (#2334) puts the h record on the blank row above it instead, and then the
-// fallback below finds nothing extra.
-// Without a header, a hunk starts after a file header, where the new line jumps, or
-// where a deleted line skips an old line. An addition-only hunk right before a
-// deletion hunk (possible with -U0) is still missed: added lines have no old line.
+// hunkStarts returns the first row of each hunk: the first row of its header, or its
+// first line when delta 0.20 printed no header. Then a hunk starts after a file header,
+// where the new line jumps, or where a deleted line skips an old line. With -U0, an
+// addition-only hunk right before a deletion hunk is missed.
 func hunkStarts(lines []diffLine) []int {
 	var starts []int
 	var hunk oscRecord  // the current hunk's h record, if it has one

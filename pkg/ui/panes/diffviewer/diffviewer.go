@@ -359,18 +359,15 @@ func (m *Model) reanchor(row int, edge anchorEdge) {
 	m.saveAnchor()
 }
 
-// GoToHunk moves to the next (dir > 0) or previous (dir < 0) hunk start (its header, or
-// its first line when delta prints none): it scrolls it to the top, or selects it in
-// selection mode. It stays put at the last / first hunk and without OSC 1717 records.
-// Near the end of the diff the view can't scroll a hunk to the top: the next jump then
-// counts from that hunk, not from the top row, while the view still shows the same top row.
+// GoToHunk scrolls the next (dir > 0) or previous (dir < 0) hunk to the top, or selects
+// it in selection mode.
 func (m *Model) GoToHunk(dir int) {
 	if m.fvp.GetMatchingItemsOnly() {
 		return
 	}
 	from := m.currentRow()
 	if m.jump != nil && m.jump.top == from {
-		from = m.jump.row
+		from = m.jump.row // count from the hunk, not from the top row
 	}
 	row := hunkRow(m.shown, from, dir)
 	if row < 0 {
