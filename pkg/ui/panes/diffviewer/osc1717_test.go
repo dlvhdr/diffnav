@@ -120,6 +120,11 @@ func ctxLine(
 	return oscRecord{Kind: osc1717KindContext, NewLine: n, File: "a.go"}
 }
 
+// hunkHeader is the header row of a hunk of a.go starting at line n.
+func hunkHeader(n int) oscRecord {
+	return oscRecord{Kind: osc1717KindHunkHeader, NewLine: n, File: "a.go"}
+}
+
 // unifiedAndSbs returns lines 1 to 20 of a.go in unified, and side by side with a
 // decoration row before every line.
 func unifiedAndSbs() (unified, sbs []diffLine) {
@@ -344,10 +349,14 @@ func TestAnchorRow(t *testing.T) {
 }
 
 func TestHunkRow(t *testing.T) {
-	f := func(file string) oscRecord { return oscRecord{Kind: 'f', File: file} }
-	h := func(n int, file string) oscRecord { return oscRecord{Kind: 'h', NewLine: n, File: file} }
-	c := func(n int, file string) oscRecord { return oscRecord{Kind: 'c', NewLine: n, File: file} }
-	d := func(n, o int) oscRecord { return oscRecord{Kind: 'd', NewLine: n, OldLine: o, File: "c.go"} }
+	f := func(file string) oscRecord { return oscRecord{Kind: osc1717KindFileHeader, File: file} }
+	h := func(n int, file string) oscRecord {
+		return oscRecord{Kind: osc1717KindHunkHeader, NewLine: n, File: file}
+	}
+	c := func(n int, file string) oscRecord { return oscRecord{Kind: osc1717KindContext, NewLine: n, File: file} }
+	d := func(n, o int) oscRecord {
+		return oscRecord{Kind: osc1717KindDeleted, NewLine: n, OldLine: o, File: "c.go"}
+	}
 	lines := []diffLine{
 		row(f("a.go")), row(f("a.go")), row(),
 		row(h(1, "a.go")), row(h(1, "a.go")), row(h(1, "a.go")), // 3: overline, header, underline
@@ -467,7 +476,7 @@ func TestHunkStarts_RealDelta(t *testing.T) {
 					lines[i].records = slices.DeleteFunc(
 						slices.Clone(l.records),
 						func(r oscRecord) bool {
-							return r.Kind == 'h'
+							return r.Kind == osc1717KindHunkHeader
 						},
 					)
 				}
@@ -487,10 +496,9 @@ func TestHunkStarts_RealDelta(t *testing.T) {
 }
 
 func TestGoToHunk(t *testing.T) {
-	h := func(n int) oscRecord { return oscRecord{Kind: 'h', NewLine: n, File: "a.go"} }
 	var lines []diffLine
 	for _, start := range []int{1, 20} {
-		lines = append(lines, row(h(start)), row(h(start)))
+		lines = append(lines, row(hunkHeader(start)), row(hunkHeader(start)))
 		for n := start; n < start+10; n++ {
 			lines = append(lines, row(ctxLine(n)))
 		}
@@ -520,8 +528,7 @@ func TestGoToHunk(t *testing.T) {
 }
 
 func TestGoToHunk_IgnoredWhileFiltering(t *testing.T) {
-	h := oscRecord{Kind: 'h', NewLine: 1, File: "a.go"}
-	lines := []diffLine{row(), row(h), row(h)}
+	lines := []diffLine{row(), row(hunkHeader(1)), row(hunkHeader(1))}
 	m := showing(t, 8, lines)
 	m.SetSelectionEnabled(true)
 	m.fvp.SetMatchingItemsOnly(true)
@@ -532,10 +539,9 @@ func TestGoToHunk_IgnoredWhileFiltering(t *testing.T) {
 }
 
 func TestGoToHunk_NearTheEnd(t *testing.T) {
-	h := func(n int) oscRecord { return oscRecord{Kind: 'h', NewLine: n, File: "a.go"} }
 	var lines []diffLine
 	for _, hunk := range [][2]int{{1, 3}, {10, 3}, {20, 1}, {30, 1}, {40, 1}} {
-		lines = append(lines, row(h(hunk[0])))
+		lines = append(lines, row(hunkHeader(hunk[0])))
 		for n := hunk[0]; n < hunk[0]+hunk[1]; n++ {
 			lines = append(lines, row(ctxLine(n)))
 		}
@@ -565,11 +571,15 @@ func TestGoToHunk_NearTheEnd(t *testing.T) {
 }
 
 func TestGoToHunk_DuringRender(t *testing.T) {
-	h := func(n int) oscRecord { return oscRecord{Kind: 'h', NewLine: n, File: "a.go"} }
 	var unified, sbs []diffLine
 	for _, start := range []int{1, 20} {
-		unified = append(unified, row(h(start)))
-		sbs = append(sbs, row(h(start)), row(h(start)), row(h(start))) // a boxed header
+		unified = append(unified, row(hunkHeader(start)))
+		sbs = append(
+			sbs,
+			row(hunkHeader(start)),
+			row(hunkHeader(start)),
+			row(hunkHeader(start)),
+		) // a boxed header
 		for n := start; n < start+10; n++ {
 			unified = append(unified, row(ctxLine(n)))
 			// A decoration row before every line.
