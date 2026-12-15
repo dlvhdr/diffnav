@@ -788,6 +788,7 @@ func (m *Model) SelectionEnabled() bool {
 
 func (m *Model) SetSelectionEnabled(val bool) {
 	m.fvp.SetSelectionEnabled(val)
+	m.jump = nil // the selection starts on the top row, not where the last jump went
 }
 
 func stringToDiffLines(val string) []diffLine {

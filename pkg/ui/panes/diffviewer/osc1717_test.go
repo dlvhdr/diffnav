@@ -554,6 +554,14 @@ func TestGoToHunk_NearTheEnd(t *testing.T) {
 	if m.GoToHunk(-1); top() != 4 {
 		t.Fatalf("expected [ to reach the second hunk (row 4), got row %d", top())
 	}
+
+	m.GoToHunk(1)
+	m.GoToHunk(1) // row 10, which stays at row 8
+	m.SetSelectionEnabled(true)
+	if m.GoToHunk(-1); m.fvp.GetSelectedItemIdx() != 4 {
+		t.Fatalf("expected [ from the selected row 8 to select row 4, got row %d",
+			m.fvp.GetSelectedItemIdx())
+	}
 }
 
 func TestGoToHunk_DuringRender(t *testing.T) {
