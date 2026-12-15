@@ -126,25 +126,15 @@ func firstOSCRecord(lines []diffLine, row int) (oscRecord, bool) {
 	return oscRecord{}, false
 }
 
-// newSide returns the row's record for the new file. A side-by-side row pairs a
-// deleted line (d, which keeps the block's start as its new line) with the added
-// line next to it, so the added one says where the row is.
-func newSide(records []oscRecord) oscRecord {
+// newFileOSCRecord returns the row's first record that isn't a deleted line: on a
+// side-by-side row, the added line on the right.
+func newFileOSCRecord(records []oscRecord) oscRecord {
 	for _, r := range records {
-		if r.Kind != 'd' {
+		if r.Kind != osc1717KindDeleted {
 			return r
 		}
 	}
 	return records[0]
-}
-
-// editorLine is the new-file line to open the editor at: the line itself for c/a,
-// the new-file position for d, the hunk start for h, and 0 (none) for f.
-func editorLine(r oscRecord) int {
-	if r.Kind == 'f' {
-		return 0
-	}
-	return r.NewLine
 }
 
 // findOSCRecord returns the first row showing the same diff line as want, or -1.
