@@ -361,7 +361,7 @@ func (m *Model) EditorTarget() (file string, line int, ok bool) {
 	if !ok {
 		return "", 0, false
 	}
-	// The line's first row: the wrapped rows of a side-by-side pair open its added line.
+	// Use the line's first row, so a wrapped row of a side-by-side pair opens its added line.
 	rec = newFileOSCRecord(m.shown[findOSCRecord(m.shown, rec)].records)
 	return rec.File, rec.NewLine, true
 }

@@ -1138,6 +1138,7 @@ func (m mainModel) openInEditor() tea.Cmd {
 		return nil
 	}
 
+	// Trimmed: a blank $EDITOR would make sh run the file itself.
 	editor := strings.TrimSpace(os.Getenv("EDITOR"))
 	if editor == "" {
 		return nil
@@ -1175,11 +1176,10 @@ func editorArgs(lineArg, path string, line int) []string {
 		return []string{path}
 	}
 	r := strings.NewReplacer("{file}", path, "{line}", strconv.Itoa(line))
-	var args []string
-	for _, w := range words {
-		args = append(args, r.Replace(w))
+	for i, w := range words {
+		words[i] = r.Replace(w)
 	}
-	return args
+	return words
 }
 
 // editorCommand runs editor with args through sh, like git, so $EDITOR may hold
