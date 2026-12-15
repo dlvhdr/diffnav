@@ -1138,15 +1138,17 @@ func (m mainModel) openInEditor() tea.Cmd {
 		return nil
 	}
 
+	editor := strings.TrimSpace(os.Getenv("EDITOR"))
+	if editor == "" {
+		return nil
+	}
+
 	relpath, line, ok := m.diffViewer.EditorTarget()
 	if !ok {
 		relpath = m.fileTree.CurrNodePath()
 	}
 	path := editorPath(m.repoRoot, relpath)
-	args := editorCommand(runtime.GOOS, editorArgs(m.config.UI.EditorLineArg, path, line))
-	if args == nil {
-		return nil
-	}
+	args := editorCommand(editor, runtime.GOOS, editorArgs(m.config.UI.EditorLineArg, path, line))
 	c := exec.Command(args[0], args[1:]...)
 	return tea.ExecProcess(c, func(err error) tea.Msg {
 		return nil
@@ -1168,29 +1170,26 @@ func editorPath(repoRoot, relpath string) string {
 // editorArgs returns the arguments for $EDITOR: path, or lineArg's words with
 // {file} and {line} replaced when line is known (> 0).
 func editorArgs(lineArg, path string, line int) []string {
-	if line <= 0 || strings.TrimSpace(lineArg) == "" {
+	words := strings.Fields(lineArg)
+	if line <= 0 || len(words) == 0 {
 		return []string{path}
 	}
 	r := strings.NewReplacer("{file}", path, "{line}", strconv.Itoa(line))
 	var args []string
-	for _, w := range strings.Fields(lineArg) {
+	for _, w := range words {
 		args = append(args, r.Replace(w))
 	}
 	return args
 }
 
-// editorCommand runs $EDITOR with args the way git does, through sh, so it may
-// hold arguments ("code -w") or a quoted path with spaces. Windows has no sh, so
-// there $EDITOR is the program path, as before. It's nil without $EDITOR.
-func editorCommand(goos string, args []string) []string {
-	editor := strings.TrimSpace(os.Getenv("EDITOR"))
-	if editor == "" {
-		return nil
-	}
+// editorCommand runs editor with args through sh, like git, so $EDITOR may hold
+// arguments ("code -w") or a quoted path with spaces. Windows has no sh, so there
+// editor is the program path.
+func editorCommand(editor, goos string, args []string) []string {
 	if goos == "windows" {
 		return append([]string{editor}, args...)
 	}
-	return append([]string{"sh", "-c", editor + ` "$@"`, "sh"}, args...)
+	return append([]string{"sh", "-c", editor + ` "$@"`, "sh"}, args...) // "sh" is $0
 }
 
 // messageViewContent returns the message overlay content (viewport + optional scrollbar).
