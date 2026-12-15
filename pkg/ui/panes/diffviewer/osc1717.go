@@ -195,7 +195,7 @@ func hunkStarts(lines []diffLine) []int {
 			continue
 		}
 		r := l.records[0]
-		if r.Kind == 'f' {
+		if r.Kind == osc1717KindFileHeader {
 			open = false
 			continue
 		}
@@ -205,22 +205,22 @@ func hunkStarts(lines []diffLine) []int {
 		n, del := 0, oscRecord{}
 		for _, r := range l.records {
 			n = max(n, r.NewLine)
-			if r.Kind == 'd' {
+			if r.Kind == osc1717KindDeleted {
 				del = r
 			}
 		}
 		// Within a hunk, new lines go up by at most one per line and deleted lines
 		// follow the old lines.
 		if !open || r.File != file || (last >= 0 && n > last+1) ||
-			(del.Kind == 'd' && old >= 0 && del.OldLine > old) {
+			(del.Kind == osc1717KindDeleted && old >= 0 && del.OldLine > old) {
 			starts = append(starts, i)
 			open, hunk, file, last, old = true, oscRecord{}, r.File, n, -1
 		}
 		last = max(last, n)
 		switch {
-		case del.Kind == 'd':
+		case del.Kind == osc1717KindDeleted:
 			old = del.OldLine + 1
-		case r.Kind == 'c' && old >= 0:
+		case r.Kind == osc1717KindContext && old >= 0:
 			old++
 		}
 	}
@@ -230,7 +230,7 @@ func hunkStarts(lines []diffLine) []int {
 // hunkRecord returns the row's h record, if any.
 func hunkRecord(l diffLine) (oscRecord, bool) {
 	for _, r := range l.records {
-		if r.Kind == 'h' {
+		if r.Kind == osc1717KindHunkHeader {
 			return r, true
 		}
 	}
