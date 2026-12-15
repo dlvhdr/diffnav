@@ -341,17 +341,18 @@ func TestAnchorRow(t *testing.T) {
 }
 
 func TestEditorTarget(t *testing.T) {
-	d := func(newLine, oldLine int) oscRecord {
-		return oscRecord{Kind: osc1717KindDeleted, NewLine: newLine, OldLine: oldLine, File: "a.go"}
+	// Deleted lines keep the block's start (6) as their new line.
+	d := func(oldLine int) oscRecord {
+		return oscRecord{Kind: osc1717KindDeleted, NewLine: 6, OldLine: oldLine, File: "a.go"}
 	}
 	a := oscRecord{Kind: osc1717KindAdded, NewLine: 7, File: "a.go"}
 	lines := []diffLine{
 		row(),
 		row(oscRecord{Kind: osc1717KindFileHeader, File: "a.go"}),
 		row(oscRecord{Kind: osc1717KindHunkHeader, NewLine: 5, File: "a.go"}),
-		row(d(6, 5), a), // side by side, d keeps the block's new position
-		row(d(6, 5)),    // the rest of the wrapped d
-		row(d(6, 6)),
+		row(d(5), a), // side by side
+		row(d(5)),    // the rest of the wrapped d
+		row(d(6)),
 		row(oscRecord{Kind: osc1717KindContext, NewLine: 7, File: "dir/b.go"}),
 	}
 	lines = append(lines, slices.Repeat([]diffLine{row()}, 6)...) // room to scroll
