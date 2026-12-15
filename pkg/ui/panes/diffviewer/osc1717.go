@@ -174,32 +174,29 @@ func hunkRow(lines []diffLine, row, dir int) int {
 }
 
 // hunkStarts returns the first row of each hunk: the first row of its header, or its
-// first line when delta 0.20 printed no header. Then a hunk starts after a file header,
-// where the new line jumps, or where a deleted line skips an old line. With -U0, an
-// addition-only hunk right before a deletion hunk is missed.
+// first line when delta 0.20 printed no header. Without a header, a hunk starts after a
+// file header, where the new line jumps, or where a deleted line skips an old line. With
+// -U0, an addition-only hunk right before a deletion hunk is missed.
 func hunkStarts(lines []diffLine) []int {
 	var starts []int
-	var hunk oscRecord  // the current hunk's h record, if it has one
 	var file string     // the current hunk's file, "" after a file header
 	last, old := -1, -1 // the highest new line and the next old line, -1 when unknown
 	for i, l := range lines {
 		if len(l.records) == 0 {
 			continue
 		}
+		if i > 0 && slices.Equal(l.records, lines[i-1].records) {
+			continue // another row of the same header or line: decoration or wrapping
+		}
 		r := l.records[0]
 		switch r.Kind {
 		case osc1717KindHunkHeader:
-			if r != hunk {
-				starts = append(starts, i)
-			}
-			hunk, file, last, old = r, r.File, -1, -1
+			starts = append(starts, i)
+			file, last, old = r.File, -1, -1
 			continue
 		case osc1717KindFileHeader:
-			hunk, file = oscRecord{}, ""
+			file = ""
 			continue
-		}
-		if i > 0 && slices.Equal(l.records, lines[i-1].records) {
-			continue // a wrapped row of the same line
 		}
 		n, del := 0, oscRecord{}
 		for _, rec := range l.records {
@@ -213,7 +210,7 @@ func hunkStarts(lines []diffLine) []int {
 		if r.File != file || (last >= 0 && n > last+1) ||
 			(del.Kind == osc1717KindDeleted && old >= 0 && del.OldLine > old) {
 			starts = append(starts, i)
-			hunk, file, last, old = oscRecord{}, r.File, n, -1
+			file, last, old = r.File, n, -1
 		}
 		last = max(last, n)
 		switch {

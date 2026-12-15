@@ -375,6 +375,8 @@ func TestHunkRow(t *testing.T) {
 		row(c(7, "c.go")), row(c(7, "c.go")), // a wrapped line, counted once
 		row(d(8, 15)), // 26: old line 14 is skipped
 		row(d(8, 16)),
+		row(h(40, "c.go")), row(c(40, "c.go")), row(h(40, "c.go")), // 28, 30: c.go twice
+		row(c(40, "c.go")),
 	}
 	tests := []struct {
 		name           string
@@ -387,7 +389,8 @@ func TestHunkRow(t *testing.T) {
 		{"next in a new file without a header", 19, 1, 21},
 		{"next at a one-line gap in old lines", 21, 1, 23},
 		{"next after a wrapped line", 23, 1, 26},
-		{"none after the last", 26, 1, -1},
+		{"next at the same header after a hunk body", 28, 1, 30},
+		{"none after the last", 30, 1, -1},
 		{"prev without a header", 21, -1, 19},
 		{"prev from a hunk body goes to its header", 11, -1, 8},
 		{"prev from a header", 8, -1, 3},
