@@ -187,9 +187,7 @@ ui:
   # rest of the UI keeps the theme above. (default: false)
   useUserDeltaTheme: true
 
-  # Arguments for $EDITOR when `o` knows the line (needs delta >= 0.20).
-  # {file} and {line} are replaced; without a line it runs `$EDITOR <file>`.
-  # The default works for vim, nvim, nano, emacs, ... For other editors:
+  # $EDITOR arguments when `o` knows the line (delta >= 0.20). (default: "+{line} {file}")
   # VS Code: "-g {file}:{line}", helix/zed/subl: "{file}:{line}"
   editorLineArg: "+{line} {file}"
 ```
@@ -243,7 +241,7 @@ ui:
 | <kbd>T</kbd>                | Open the theme picker            |
 | <kbd>q</kbd>                | Quit                             |
 
-<kbd>o</kbd> opens the file at the line at the top of the diff, or at the selected line when selection is on. Deleted lines open at their place in the new file, hunk headers at the hunk start, and a side-by-side row at the line on its right side. In the directory view it opens the file under that line. A file header opens just that file. Without any line information (delta older than 0.20) it opens the selected tree node, as before. Like git, it runs `$EDITOR` through `sh`, so it can carry arguments (`code -w`) or a quoted path; on Windows `$EDITOR` is the editor's path. See `ui.editorLineArg` for editors that don't take `+N`.
+<kbd>o</kbd> opens the file at the selected line, or at the top visible one without selection. Deleted lines open at their place in the new file, hunk headers at the hunk start, side-by-side rows at the right side. Without line information (delta < 0.20) it opens the selected tree node. Like git, it runs `$EDITOR` through `sh`, so it can carry arguments (`code -w`); on Windows `$EDITOR` is the editor's path.
 
 ## Discord
 
