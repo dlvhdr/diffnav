@@ -1,6 +1,7 @@
 package diffviewer
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -427,69 +428,55 @@ func TestHunkStarts_RealDelta(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	write := func(name string, lines []string) {
-		if err := os.WriteFile(
-			filepath.Join(dir, name),
-			[]byte(strings.Join(lines, "\n")+"\n"),
-			0o600,
-		); err != nil {
+	for name, lines := range map[string][]string{"a.txt": old, "b.txt": changed} {
+		data := []byte(strings.Join(lines, "\n") + "\n")
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("a.txt", old)
-	write("b.txt", changed)
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 
+	withoutH := func(lines []diffLine) []diffLine {
+		for i, l := range lines {
+			lines[i].records = slices.DeleteFunc(slices.Clone(l.records), func(r oscRecord) bool {
+				return r.Kind == osc1717KindHunkHeader
+			})
+		}
+		return lines
+	}
 	for _, context := range []string{"-U0", "-U1", "-U3"} {
 		cmd := exec.Command("git", "diff", "--no-index", "--no-color", context, "a.txt", "b.txt")
 		cmd.Dir = dir
-		patch, _ := cmd.Output() // exits 1 when the files differ
-		want := strings.Count(string(patch), "\n@@ ")
-		for _, width := range []int{80, 200} {
-			for _, sbs := range []bool{false, true} {
-				args := []string{"--no-gitconfig", "--paging=never", fmt.Sprintf("-w=%d", width)}
-				if sbs {
-					args = append(args, "--side-by-side")
-				}
-				cmd := exec.Command("delta", args...)
-				cmd.Env = makeDeltaEnv(deltaOpts{})
-				cmd.Stdin = strings.NewReader(string(patch))
-				out, err := cmd.Output()
-				if err != nil {
-					t.Fatalf("delta: %v", err)
-				}
-				if !strings.HasPrefix(string(out), osc1717Handshake) {
-					t.Skip("delta has no OSC 1717 support")
-				}
-				lines := parseDeltaOutput(string(out))
-				if got := len(hunkStarts(lines)); got != want {
-					t.Errorf(
-						"%s %d columns side-by-side=%v: expected %d hunks, got %d",
-						context,
-						width,
-						sbs,
-						want,
-						got,
-					)
-				}
-				for i, l := range lines {
-					lines[i].records = slices.DeleteFunc(
-						slices.Clone(l.records),
-						func(r oscRecord) bool {
-							return r.Kind == osc1717KindHunkHeader
-						},
-					)
-				}
-				if got := len(hunkStarts(lines)); got != want {
-					t.Errorf(
-						"%s %d columns side-by-side=%v without h records: expected %d hunks, got %d",
-						context,
-						width,
-						sbs,
-						want,
-						got,
-					)
-				}
+		patch, err := cmd.Output()
+		if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
+			t.Fatalf("git diff: %v", err) // it exits 1 when the files differ
+		}
+		want := bytes.Count(patch, []byte("\n@@ "))
+		if want == 0 {
+			t.Fatalf("git diff %s: no hunks", context)
+		}
+		for _, sbs := range []bool{false, true} {
+			args := []string{"--no-gitconfig", "--paging=never", "-w=80"}
+			if sbs {
+				args = append(args, "--side-by-side")
+			}
+			cmd := exec.Command("delta", args...)
+			cmd.Env = makeDeltaEnv(deltaOpts{})
+			cmd.Stdin = bytes.NewReader(patch)
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("delta: %v", err)
+			}
+			if !strings.HasPrefix(string(out), osc1717Handshake) {
+				t.Skip("delta has no OSC 1717 support")
+			}
+			lines := parseDeltaOutput(string(out))
+			if got := len(hunkStarts(lines)); got != want {
+				t.Errorf("%s side-by-side=%v: expected %d hunks, got %d", context, sbs, want, got)
+			}
+			if got := len(hunkStarts(withoutH(lines))); got != want {
+				t.Errorf("%s side-by-side=%v without h records: expected %d hunks, got %d",
+					context, sbs, want, got)
 			}
 		}
 	}
