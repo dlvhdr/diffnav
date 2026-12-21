@@ -1,7 +1,11 @@
 package diffviewer
 
 import (
+	"bytes"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -115,6 +119,11 @@ func ctxLine(
 	n int,
 ) oscRecord {
 	return oscRecord{Kind: osc1717KindContext, NewLine: n, File: "a.go"}
+}
+
+// hunkHeader is the header row of a hunk of a.go starting at line n.
+func hunkHeader(n int) oscRecord {
+	return oscRecord{Kind: osc1717KindHunkHeader, NewLine: n, File: "a.go"}
 }
 
 // unifiedAndSbs returns lines 1 to 20 of a.go in unified, and side by side with a
@@ -337,5 +346,253 @@ func TestAnchorRow(t *testing.T) {
 		if row, ok := anchorRow(lines, tt.rec, tt.offset); row != tt.row || ok != tt.ok {
 			t.Errorf("%s: expected row %d (%v), got %d (%v)", tt.name, tt.row, tt.ok, row, ok)
 		}
+	}
+}
+
+func TestHunkRow(t *testing.T) {
+	f := func(file string) oscRecord { return oscRecord{Kind: osc1717KindFileHeader, File: file} }
+	h := func(n int, file string) oscRecord {
+		return oscRecord{Kind: osc1717KindHunkHeader, NewLine: n, File: file}
+	}
+	c := func(n int, file string) oscRecord { return oscRecord{Kind: osc1717KindContext, NewLine: n, File: file} }
+	d := func(n, o int) oscRecord {
+		return oscRecord{Kind: osc1717KindDeleted, NewLine: n, OldLine: o, File: "c.go"}
+	}
+	lines := []diffLine{
+		row(f("a.go")), row(f("a.go")), row(),
+		row(h(1, "a.go")), row(h(1, "a.go")), row(h(1, "a.go")), // 3: overline, header, underline
+		row(c(1, "a.go")), row(),
+		row(h(27, "a.go")), row(h(27, "a.go")), row(h(27, "a.go")), // 8
+		row(c(27, "a.go"), c(27, "a.go")), row(),
+		row(f("b.go")), row(f("b.go")),
+		row(h(1, "b.go")), // 15: same line as a.go's first hunk, another file
+		row(c(1, "b.go")), row(c(2, "b.go")), row(),
+		row(c(9, "b.go")), // 19: no header (delta skips some), a jump in line numbers
+		row(f("c.go")),
+		row(c(5, "c.go")), // 21: no header, a new file
+		row(d(6, 10)),
+		row(d(7, 12)),                        // 23: -U0, no header: old line 11 is skipped
+		row(c(7, "c.go")), row(c(7, "c.go")), // a wrapped line, counted once
+		row(d(8, 15)), // 26: old line 14 is skipped
+		row(d(8, 16)),
+		row(h(40, "c.go")), row(c(40, "c.go")), row(h(40, "c.go")), // 28, 30: c.go twice
+		row(c(40, "c.go")),
+	}
+	tests := []struct {
+		name           string
+		row, dir, want int
+	}{
+		{"first from the file header", 0, 1, 3},
+		{"next from a header's decoration row", 4, 1, 8},
+		{"next into another file", 9, 1, 15},
+		{"next without a header", 15, 1, 19},
+		{"next in a new file without a header", 19, 1, 21},
+		{"next at a one-line gap in old lines", 21, 1, 23},
+		{"next after a wrapped line", 23, 1, 26},
+		{"next at the same header after a hunk body", 28, 1, 30},
+		{"none after the last", 30, 1, -1},
+		{"prev without a header", 21, -1, 19},
+		{"prev from a hunk body goes to its header", 11, -1, 8},
+		{"prev from a header", 8, -1, 3},
+		{"none before the first", 3, -1, -1},
+	}
+	for _, tt := range tests {
+		if got := hunkRow(lines, tt.row, tt.dir); got != tt.want {
+			t.Errorf("%s: expected row %d, got %d", tt.name, tt.want, got)
+		}
+	}
+	if got := hunkRow([]diffLine{row(), row(), row()}, 0, 1); got != -1 {
+		t.Errorf("without records: expected -1, got %d", got)
+	}
+}
+
+// TestHunkStarts_RealDelta finds every hunk of real delta output, also with its h records
+// removed, as delta 0.20.x prints no header for some hunks.
+func TestHunkStarts_RealDelta(t *testing.T) {
+	if _, err := exec.LookPath("delta"); err != nil {
+		t.Skip("delta not installed")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	var old, changed []string
+	for n := 1; n <= 40; n++ {
+		old = append(old, fmt.Sprintf("line %d", n))
+		switch n {
+		case 10, 11, 13, 30: // deleted: 10-11 and 13 are separate hunks with -U0
+		case 5, 35:
+			changed = append(changed, fmt.Sprintf("line %d changed", n))
+		case 20:
+			changed = append(changed, "line 20", "added a", "added b")
+		case 25: // wraps in side-by-side at 80 columns
+			changed = append(changed, "line 25 "+strings.Repeat("long ", 20))
+		default:
+			changed = append(changed, fmt.Sprintf("line %d", n))
+		}
+	}
+	dir := t.TempDir()
+	for name, lines := range map[string][]string{"a.txt": old, "b.txt": changed} {
+		data := []byte(strings.Join(lines, "\n") + "\n")
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+
+	withoutH := func(lines []diffLine) []diffLine {
+		for i, l := range lines {
+			lines[i].records = slices.DeleteFunc(l.records, func(r oscRecord) bool {
+				return r.Kind == osc1717KindHunkHeader
+			})
+		}
+		return lines
+	}
+	for _, context := range []string{"-U0", "-U1", "-U3"} {
+		cmd := exec.Command(
+			"git",
+			"diff",
+			"--no-index",
+			"--no-color",
+			"--no-ext-diff",
+			context,
+			"a.txt",
+			"b.txt",
+		)
+		cmd.Dir = dir
+		patch, err := cmd.Output()
+		if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) {
+			t.Fatalf("git diff: %v", err) // it exits 1 when the files differ
+		}
+		want := bytes.Count(patch, []byte("\n@@ "))
+		if want == 0 {
+			t.Fatalf("git diff %s: no hunks", context)
+		}
+		for _, sbs := range []bool{false, true} {
+			args := []string{"--no-gitconfig", "--paging=never", "-w=80"}
+			if sbs {
+				args = append(args, "--side-by-side")
+			}
+			cmd := exec.Command("delta", args...)
+			cmd.Env = makeDeltaEnv(deltaOpts{})
+			cmd.Stdin = bytes.NewReader(patch)
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("delta: %v", err)
+			}
+			if !strings.HasPrefix(string(out), osc1717Handshake) {
+				t.Skip("delta has no OSC 1717 support")
+			}
+			lines := parseDeltaOutput(string(out))
+			if got := len(hunkStarts(lines)); got != want {
+				t.Errorf("%s side-by-side=%v: expected %d hunks, got %d", context, sbs, want, got)
+			}
+			if got := len(hunkStarts(withoutH(lines))); got != want {
+				t.Errorf("%s side-by-side=%v without h records: expected %d hunks, got %d",
+					context, sbs, want, got)
+			}
+		}
+	}
+}
+
+func TestGoToHunk(t *testing.T) {
+	var lines []diffLine
+	for _, start := range []int{1, 20} {
+		lines = append(lines, row(hunkHeader(start)), row(hunkHeader(start)))
+		for n := start; n < start+10; n++ {
+			lines = append(lines, row(ctxLine(n)))
+		}
+	}
+	m := showing(t, 4, lines)
+	top := func() int { return m.fvp.GetItemMetrics().FirstVisibleItemIdx }
+
+	m.GoToHunk(1)
+	if top() != 12 {
+		t.Fatalf("expected the second hunk at the top, got row %d", top())
+	}
+	m.GoToHunk(1)
+	if top() != 12 {
+		t.Fatalf("expected to stay at the last hunk, got row %d", top())
+	}
+	m.GoToHunk(-1)
+	m.GoToHunk(-1)
+	if top() != 0 {
+		t.Fatalf("expected to stay at the first hunk, got row %d", top())
+	}
+
+	m.SetSelectionEnabled(true)
+	m.GoToHunk(1)
+	if got := m.fvp.GetSelectedItemIdx(); got != 12 {
+		t.Fatalf("expected the second hunk selected, got row %d", got)
+	}
+}
+
+func TestGoToHunk_IgnoredWhileFiltering(t *testing.T) {
+	lines := []diffLine{row(), row(hunkHeader(1)), row(hunkHeader(1))}
+	m := showing(t, 8, lines)
+	m.SetSelectionEnabled(true)
+	m.fvp.SetMatchingItemsOnly(true)
+	m.GoToHunk(1)
+	if got := m.fvp.GetSelectedItemIdx(); got != 0 {
+		t.Fatalf("expected no jump while showing matching lines only, got row %d", got)
+	}
+}
+
+func TestGoToHunk_NearTheEnd(t *testing.T) {
+	var lines []diffLine
+	for _, hunk := range [][2]int{{1, 3}, {10, 3}, {20, 1}, {30, 1}, {40, 1}} {
+		lines = append(lines, row(hunkHeader(hunk[0])))
+		for n := hunk[0]; n < hunk[0]+hunk[1]; n++ {
+			lines = append(lines, row(ctxLine(n)))
+		}
+	}
+	m := showing(t, 8, lines) // 6 rows of 14: the top can't go below row 8
+	top := func() int { return m.fvp.GetItemMetrics().FirstVisibleItemIdx }
+
+	for range 4 {
+		m.GoToHunk(1) // rows 4, 8, then 10 and 12, which stay at row 8
+	}
+	m.GoToHunk(-1)
+	m.GoToHunk(-1)
+	if top() != 8 {
+		t.Fatalf("expected [ twice from the last hunk to show row 8, got row %d", top())
+	}
+	m.GoToHunk(-1)
+	if top() != 4 {
+		t.Fatalf("expected [ to reach the second hunk (row 4), got row %d", top())
+	}
+
+	m.GoToHunk(1)
+	m.GoToHunk(1) // row 10, which stays at row 8
+	m.SetSelectionEnabled(true)
+	m.GoToHunk(-1)
+	if m.fvp.GetSelectedItemIdx() != 4 {
+		t.Fatalf("expected [ from the selected row 8 to select row 4, got row %d",
+			m.fvp.GetSelectedItemIdx())
+	}
+}
+
+func TestGoToHunk_DuringRender(t *testing.T) {
+	var unified, sbs []diffLine
+	for _, start := range []int{1, 20} {
+		unified = append(unified, row(hunkHeader(start)))
+		sbs = append(
+			sbs,
+			row(hunkHeader(start)),
+			row(hunkHeader(start)),
+			row(hunkHeader(start)),
+		) // a boxed header
+		for n := start; n < start+10; n++ {
+			unified = append(unified, row(ctxLine(n)))
+			// A decoration row before every line.
+			sbs = append(sbs, row(), row(ctxLine(n), ctxLine(n)))
+		}
+	}
+	m := showing(t, 4, unified)
+
+	m.SetSideBySide(true) // renders async: the anchor is pending
+	m.GoToHunk(1)
+	m = rendered(m, sbs)
+	if got := m.fvp.GetItemMetrics().FirstVisibleItemIdx; got != 23 {
+		t.Fatalf("expected the second hunk's header (row 23) at the top, got row %d", got)
 	}
 }

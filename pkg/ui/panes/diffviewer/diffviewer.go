@@ -100,7 +100,12 @@ type Model struct {
 	shown []diffLine
 	// anchor is where to scroll back to once the re-rendered diff is shown.
 	anchor *scrollAnchor
+	// jump is the last hunk jump when the view couldn't scroll it to the top.
+	jump *hunkJump
 }
+
+// hunkJump is the row a hunk jump went to and the top row the view stopped at.
+type hunkJump struct{ row, top int }
 
 // scrollAnchor is where to scroll back to after a re-render
 type scrollAnchor struct {
@@ -354,9 +359,35 @@ func (m *Model) reanchor(row int, edge anchorEdge) {
 	m.saveAnchor()
 }
 
+// GoToHunk scrolls the next (dir > 0) or previous (dir < 0) hunk to the top, or selects
+// it in selection mode.
+func (m *Model) GoToHunk(dir int) {
+	if m.fvp.GetMatchingItemsOnly() {
+		return
+	}
+	from := m.currentRow()
+	if m.jump != nil && m.jump.top == from {
+		from = m.jump.row // count from the hunk, not from the top row
+	}
+	row := hunkRow(m.shown, from, dir)
+	if row < 0 {
+		return
+	}
+	m.showRow(row)
+	m.jump = nil
+	if top := m.currentRow(); top != row {
+		m.jump = &hunkJump{row: row, top: top}
+	}
+	// A pending render lands on the hunk, not where the view was before.
+	if m.anchor != nil {
+		m.anchor = &scrollAnchor{oscRec: m.shown[row].records[0]}
+	}
+}
+
 // setLines shows lines and scrolls to the pending anchor, if any.
 func (m *Model) setLines(lines []diffLine) {
 	m.shown = lines
+	m.jump = nil
 	m.fvp.SetObjects(lines)
 	if m.anchor == nil {
 		return
@@ -378,6 +409,11 @@ func (m *Model) setLines(lines []diffLine) {
 	if !ok {
 		return
 	}
+	m.showRow(row)
+}
+
+// showRow selects row in selection mode, or scrolls it to the top.
+func (m *Model) showRow(row int) {
 	if m.SelectionEnabled() {
 		m.fvp.SetSelectedItemIdx(row)
 		return
@@ -748,6 +784,7 @@ func (m *Model) SelectionEnabled() bool {
 
 func (m *Model) SetSelectionEnabled(val bool) {
 	m.fvp.SetSelectionEnabled(val)
+	m.jump = nil // the selection starts on the top row, not where the last jump went
 }
 
 func stringToDiffLines(val string) []diffLine {

@@ -152,3 +152,73 @@ func sameLine(r, want oscRecord) bool {
 		return r.Kind == want.Kind && r.NewLine == want.NewLine
 	}
 }
+
+// hunkRow returns the first row of the next hunk after row (dir > 0) or of the previous
+// one before it (dir < 0), or -1.
+func hunkRow(lines []diffLine, row, dir int) int {
+	starts := hunkStarts(lines)
+	if dir > 0 {
+		for _, s := range starts {
+			if s > row {
+				return s
+			}
+		}
+		return -1
+	}
+	for _, s := range slices.Backward(starts) {
+		if s < row {
+			return s
+		}
+	}
+	return -1
+}
+
+// hunkStarts returns the first row of each hunk: the first row of its header, or its
+// first line when delta 0.20 printed no header. Without a header, a hunk starts after a
+// file header, where the new line jumps, or where a deleted line skips an old line. With
+// -U0, an addition-only hunk right before a deletion hunk is missed.
+func hunkStarts(lines []diffLine) []int {
+	var starts []int
+	var file string     // the current hunk's file, "" after a file header
+	last, old := -1, -1 // the highest new line and the next old line, -1 when unknown
+	for i, l := range lines {
+		if len(l.records) == 0 {
+			continue
+		}
+		if i > 0 && slices.Equal(l.records, lines[i-1].records) {
+			continue // another row of the same header or line: decoration or wrapping
+		}
+		r := l.records[0]
+		switch r.Kind {
+		case osc1717KindHunkHeader:
+			starts = append(starts, i)
+			file, last, old = r.File, -1, -1
+			continue
+		case osc1717KindFileHeader:
+			file = ""
+			continue
+		}
+		n, del := 0, oscRecord{}
+		for _, rec := range l.records {
+			n = max(n, rec.NewLine)
+			if rec.Kind == osc1717KindDeleted {
+				del = rec
+			}
+		}
+		// Within a hunk, new lines go up by at most one per line and deleted lines
+		// follow the old lines.
+		if r.File != file || (last >= 0 && n > last+1) ||
+			(del.Kind == osc1717KindDeleted && old >= 0 && del.OldLine > old) {
+			starts = append(starts, i)
+			file, last, old = r.File, n, -1
+		}
+		last = max(last, n)
+		switch {
+		case del.Kind == osc1717KindDeleted:
+			old = del.OldLine + 1
+		case r.Kind == osc1717KindContext && old >= 0:
+			old++
+		}
+	}
+	return starts
+}
