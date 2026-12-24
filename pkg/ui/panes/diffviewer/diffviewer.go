@@ -354,6 +354,18 @@ func (m *Model) reanchor(row int, edge anchorEdge) {
 	m.saveAnchor()
 }
 
+// EditorTarget returns the file (relative to the repo root) and new-file line of the
+// selected or top visible row. line is 0 for a file header; ok is false without a record.
+func (m *Model) EditorTarget() (file string, line int, ok bool) {
+	rec, ok := m.currentOSCRecord()
+	if !ok {
+		return "", 0, false
+	}
+	// Use the line's first row, so a wrapped row of a side-by-side pair opens its added line.
+	rec = newFileOSCRecord(m.shown[findOSCRecord(m.shown, rec)].records)
+	return rec.File, rec.NewLine, true
+}
+
 // setLines shows lines and scrolls to the pending anchor, if any.
 func (m *Model) setLines(lines []diffLine) {
 	m.shown = lines

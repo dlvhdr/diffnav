@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -1137,23 +1138,58 @@ func (m mainModel) openInEditor() tea.Cmd {
 		return nil
 	}
 
-	editor := os.Getenv("EDITOR")
+	// Trimmed: a blank $EDITOR would make sh run the file itself.
+	editor := strings.TrimSpace(os.Getenv("EDITOR"))
 	if editor == "" {
 		return nil
 	}
 
-	relpath := m.fileTree.CurrNodePath()
-	var path string
-	if m.repoRoot != "" {
-		path = filepath.Join(m.repoRoot, relpath)
-	} else {
-		path = relpath
+	relpath, line, ok := m.diffViewer.EditorTarget()
+	if !ok {
+		relpath = m.fileTree.CurrNodePath()
 	}
-
-	c := exec.Command(editor, path)
+	path := editorPath(m.repoRoot, relpath)
+	args := editorCommand(editor, runtime.GOOS, editorArgs(m.config.UI.EditorLineArg, path, line))
+	c := exec.Command(args[0], args[1:]...)
 	return tea.ExecProcess(c, func(err error) tea.Msg {
 		return nil
 	})
+}
+
+// editorPath returns relpath under the repo root, or made absolute outside a repo,
+// so a file name like "+cmd" or "--opt" isn't read as an editor argument.
+func editorPath(repoRoot, relpath string) string {
+	if repoRoot != "" {
+		return filepath.Join(repoRoot, relpath)
+	}
+	if abs, err := filepath.Abs(relpath); err == nil {
+		return abs
+	}
+	return relpath
+}
+
+// editorArgs returns the arguments for $EDITOR: path, or lineArg's words with
+// {file} and {line} replaced when line is known (> 0).
+func editorArgs(lineArg, path string, line int) []string {
+	words := strings.Fields(lineArg)
+	if line <= 0 || len(words) == 0 {
+		return []string{path}
+	}
+	r := strings.NewReplacer("{file}", path, "{line}", strconv.Itoa(line))
+	for i, w := range words {
+		words[i] = r.Replace(w)
+	}
+	return words
+}
+
+// editorCommand runs editor with args through sh, like git, so $EDITOR may hold
+// arguments ("code -w") or a quoted path with spaces. Windows has no sh, so there
+// editor is the program path.
+func editorCommand(editor, goos string, args []string) []string {
+	if goos == "windows" {
+		return append([]string{editor}, args...)
+	}
+	return append([]string{"sh", "-c", editor + ` "$@"`, "sh"}, args...) // "sh" is $0
 }
 
 // messageViewContent returns the message overlay content (viewport + optional scrollbar).

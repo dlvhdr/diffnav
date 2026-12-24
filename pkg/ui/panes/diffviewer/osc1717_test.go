@@ -339,3 +339,67 @@ func TestAnchorRow(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorTarget(t *testing.T) {
+	// Deleted lines keep the block's start (6) as their new line.
+	d := func(oldLine int) oscRecord {
+		return oscRecord{Kind: osc1717KindDeleted, NewLine: 6, OldLine: oldLine, File: "a.go"}
+	}
+	a := oscRecord{Kind: osc1717KindAdded, NewLine: 7, File: "a.go"}
+	lines := []diffLine{
+		row(),
+		row(oscRecord{Kind: osc1717KindFileHeader, File: "a.go"}),
+		row(oscRecord{Kind: osc1717KindHunkHeader, NewLine: 5, File: "a.go"}),
+		row(d(5), a), // side by side
+		row(d(5)),    // the rest of the wrapped d
+		row(d(6)),
+		row(oscRecord{Kind: osc1717KindContext, NewLine: 7, File: "dir/b.go"}),
+	}
+	lines = append(lines, slices.Repeat([]diffLine{row()}, 6)...) // room to scroll
+	m := showing(t, 4, lines)
+
+	tests := []struct {
+		top  int
+		file string
+		line int
+		ok   bool
+	}{
+		{0, "a.go", 0, true}, // a preamble row takes the next record
+		{2, "a.go", 5, true},
+		{3, "a.go", 7, true}, // the added line, on the right
+		{4, "a.go", 7, true}, // and on the wrapped rows of the pair
+		{5, "a.go", 6, true}, // a deleted line alone: its new-file position
+		{6, "dir/b.go", 7, true},
+		{7, "", 0, false},
+	}
+	for _, tt := range tests {
+		m.fvp.GoToTop()
+		m.ScrollDown(tt.top)
+		file, line, ok := m.EditorTarget()
+		if file != tt.file || line != tt.line || ok != tt.ok {
+			t.Errorf("top %d: got (%q, %d, %v), want %+v", tt.top, file, line, ok, tt)
+		}
+	}
+
+	m.fvp.GoToTop()
+	m.SetSelectionEnabled(true)
+	m.fvp.SetSelectedItemIdx(6)
+	if file, line, _ := m.EditorTarget(); file != "dir/b.go" || line != 7 {
+		t.Errorf("selection: got (%q, %d), want (\"dir/b.go\", 7)", file, line)
+	}
+}
+
+func TestEditorTarget_PendingRender(t *testing.T) {
+	lines := []diffLine{row(ctxLine(1)), row(ctxLine(2)), row(ctxLine(9))}
+	m := showing(t, 4, append(lines, slices.Repeat([]diffLine{row()}, 6)...))
+	m.ScrollDown(2)
+
+	// A resize starts a new render; the old lines stay on screen until it arrives.
+	m.SetSize(70, 4)
+	if m.file.diff != nil {
+		t.Fatal("expected a pending render")
+	}
+	if file, line, ok := m.EditorTarget(); file != "a.go" || line != 9 || !ok {
+		t.Errorf("got (%q, %d, %v), want (\"a.go\", 9, true)", file, line, ok)
+	}
+}

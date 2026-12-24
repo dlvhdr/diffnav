@@ -126,6 +126,17 @@ func firstOSCRecord(lines []diffLine, row int) (oscRecord, bool) {
 	return oscRecord{}, false
 }
 
+// newFileOSCRecord returns the row's first record that isn't a deleted line: on a
+// side-by-side row, the added line on the right.
+func newFileOSCRecord(records []oscRecord) oscRecord {
+	for _, r := range records {
+		if r.Kind != osc1717KindDeleted {
+			return r
+		}
+	}
+	return records[0]
+}
+
 // findOSCRecord returns the first row showing the same diff line as want, or -1.
 func findOSCRecord(lines []diffLine, want oscRecord) int {
 	return slices.IndexFunc(lines, func(l diffLine) bool { return l.showsOSCRecord(want) })
